@@ -86,16 +86,23 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "▶ 正在進行本地固定識別碼簽章（ad-hoc）..."
-codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+echo "▶ 正在進行簽章（${SIGN_IDENTITY}）..."
+codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "✔ 已成功封裝：$APP_BUNDLE"
 
 if [[ "$INSTALL_APP" == true ]]; then
   TARGET="/Applications/$APP_NAME.app"
+  echo "▶ 正在關閉執行中的 $APP_NAME..."
+  pkill -x "$APP_NAME" 2>/dev/null || true
   echo "▶ 正在安裝至 $TARGET..."
   rm -rf "$TARGET"
   cp -R "$APP_BUNDLE" "$TARGET"
+  if [[ "$SIGN_IDENTITY" == "-" ]]; then
+    echo "▶ 正在清除舊版 ad-hoc 簽章的輔助使用權限快取..."
+    tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+  fi
   echo "✔ 已安裝至 $TARGET"
 fi

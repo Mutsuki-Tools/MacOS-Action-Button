@@ -184,8 +184,8 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
     }
 
     func postKeyChord(_ chord: KeyChord) {
-        // 等待狀態欄原生下拉選單完全關閉後再送出事件，避免 WindowServer 在選單追蹤狀態下忽略系統手勢熱鍵
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+        // 等待狀態欄原生下拉選單完全關閉後，於互動背景佇列依真實鍵盤節奏送出事件序列
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.08) {
             Self.emitKeyChordEvents(chord)
         }
     }
@@ -235,23 +235,33 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
         for (modKeyCode, modFlag) in physicalModifiers {
             activeModifierFlags.insert(modFlag)
             if let modDown = CGEvent(keyboardEventSource: source, virtualKey: modKeyCode, keyDown: true) {
+                modDown.type = .flagsChanged
                 modDown.flags = activeModifierFlags
                 modDown.post(tap: tap)
             }
+        }
+        if !physicalModifiers.isEmpty {
+            usleep(12_000)
         }
 
         if let keyDown = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: true) {
             keyDown.flags = flags
             keyDown.post(tap: tap)
         }
+        usleep(12_000)
+
         if let keyUp = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: false) {
             keyUp.flags = flags
             keyUp.post(tap: tap)
+        }
+        if !physicalModifiers.isEmpty {
+            usleep(12_000)
         }
 
         for (modKeyCode, modFlag) in physicalModifiers.reversed() {
             activeModifierFlags.remove(modFlag)
             if let modUp = CGEvent(keyboardEventSource: source, virtualKey: modKeyCode, keyDown: false) {
+                modUp.type = .flagsChanged
                 modUp.flags = activeModifierFlags
                 modUp.post(tap: tap)
             }
