@@ -55,8 +55,8 @@
 xcode-select --install
 
 # 2. 下載專案並進入資料夾
-git clone <你的儲存庫網址>
-cd MacOSActionButton
+git clone https://github.com/Mutsuki-Tools/MacOS-Action-Button.git
+cd MacOS-Action-Button
 
 # 3. 建置、封裝並安裝至「應用程式」資料夾
 ./scripts/build-app.sh --install
