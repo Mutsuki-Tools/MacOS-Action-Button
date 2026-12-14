@@ -10,12 +10,29 @@ import ServiceManagement
 final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
     /// macOS 私有符號 `CoreDockSendNotification` 的 C ABI 簽章（回傳 0 代表成功）。
     private typealias CoreDockSendNotificationFn = @convention(c) (CFString, UnsafeMutableRawPointer?) -> Int32
+    /// macOS 私有符號 `CGSGetSymbolicHotKeyValue` 與 `CGSIsSymbolicHotKeyEnabled` 的 C ABI 簽章。
+    private typealias CGSGetSymbolicHotKeyValueFn = @convention(c) (
+        Int32,
+        UnsafeMutablePointer<UInt16>?,
+        UnsafeMutablePointer<UInt16>?,
+        UnsafeMutablePointer<UInt64>?
+    ) -> Int32
+    private typealias CGSIsSymbolicHotKeyEnabledFn = @convention(c) (Int32) -> Bool
 
     private enum SymbolicHotKeyModifierMask {
         static let shift: UInt64 = 1 << 17
         static let control: UInt64 = 1 << 18
         static let option: UInt64 = 1 << 19
         static let command: UInt64 = 1 << 20
+        static let numericPad: UInt64 = 1 << 21
+        static let secondaryFn: UInt64 = 1 << 23
+    }
+
+    private enum ModifierVirtualKeyCode {
+        static let command: CGKeyCode = 0x37
+        static let shift: CGKeyCode = 0x38
+        static let option: CGKeyCode = 0x3A
+        static let control: CGKeyCode = 0x3B
     }
 
     private let lastExternalAppPID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
@@ -30,6 +47,28 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
             guard let handle = dlopen(path, RTLD_LAZY) else { continue }
             if let symbol = dlsym(handle, "CoreDockSendNotification") {
                 return unsafeBitCast(symbol, to: CoreDockSendNotificationFn.self)
+            }
+        }
+        return nil
+    }()
+
+    private lazy var cgsSymbolicHotKeyFunctions: (
+        getValue: CGSGetSymbolicHotKeyValueFn,
+        isEnabled: CGSIsSymbolicHotKeyEnabledFn
+    )? = {
+        let paths = [
+            "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+        ]
+        for path in paths {
+            guard let handle = dlopen(path, RTLD_LAZY) else { continue }
+            if let getSym = dlsym(handle, "CGSGetSymbolicHotKeyValue"),
+               let enabledSym = dlsym(handle, "CGSIsSymbolicHotKeyEnabled")
+            {
+                return (
+                    unsafeBitCast(getSym, to: CGSGetSymbolicHotKeyValueFn.self),
+                    unsafeBitCast(enabledSym, to: CGSIsSymbolicHotKeyEnabledFn.self)
+                )
             }
         }
         return nil
@@ -107,6 +146,19 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
     }
 
     func symbolicHotKey(for id: SymbolicHotKeyID) -> KeyChord? {
+        // 優先向 WindowServer 查詢實際運作中的系統符號熱鍵（包含預設的 secondaryFn 旗標）
+        if let cgs = cgsSymbolicHotKeyFunctions, cgs.isEnabled(Int32(id.rawValue)) {
+            var unicode: UInt16 = 0
+            var virtualKeyCode: UInt16 = 0
+            var modifierMask: UInt64 = 0
+            if cgs.getValue(Int32(id.rawValue), &unicode, &virtualKeyCode, &modifierMask) == 0 {
+                return KeyChord(
+                    keyCode: virtualKeyCode,
+                    modifiers: parseModifiers(from: modifierMask)
+                )
+            }
+        }
+
         guard let domain = UserDefaults.standard.persistentDomain(forName: "com.apple.symbolichotkeys"),
               let hotKeys = domain["AppleSymbolicHotKeys"] as? [String: Any],
               let entry = hotKeys[String(id.rawValue)] as? [String: Any],
@@ -125,33 +177,85 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
             return nil
         }
 
+        return KeyChord(
+            keyCode: UInt16(virtualKeyCode),
+            modifiers: parseModifiers(from: modifierMask)
+        )
+    }
+
+    func postKeyChord(_ chord: KeyChord) {
+        // 等待狀態欄原生下拉選單完全關閉後再送出事件，避免 WindowServer 在選單追蹤狀態下忽略系統手勢熱鍵
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            Self.emitKeyChordEvents(chord)
+        }
+    }
+
+    private func parseModifiers(from modifierMask: UInt64) -> KeyModifiers {
         var modifiers: KeyModifiers = []
         if modifierMask & SymbolicHotKeyModifierMask.shift != 0 { modifiers.insert(.shift) }
         if modifierMask & SymbolicHotKeyModifierMask.control != 0 { modifiers.insert(.control) }
         if modifierMask & SymbolicHotKeyModifierMask.option != 0 { modifiers.insert(.option) }
         if modifierMask & SymbolicHotKeyModifierMask.command != 0 { modifiers.insert(.command) }
-
-        return KeyChord(keyCode: UInt16(virtualKeyCode), modifiers: modifiers)
+        if modifierMask & SymbolicHotKeyModifierMask.numericPad != 0 { modifiers.insert(.numericPad) }
+        if modifierMask & SymbolicHotKeyModifierMask.secondaryFn != 0 { modifiers.insert(.secondaryFn) }
+        return modifiers
     }
 
-    func postKeyChord(_ chord: KeyChord) {
-        guard let source = CGEventSource(stateID: .hidSystemState),
-              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: false)
-        else {
-            return
-        }
+    private static func emitKeyChordEvents(_ chord: KeyChord) {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
 
         var flags: CGEventFlags = []
-        if chord.modifiers.contains(.control) { flags.insert(.maskControl) }
-        if chord.modifiers.contains(.option) { flags.insert(.maskAlternate) }
-        if chord.modifiers.contains(.shift) { flags.insert(.maskShift) }
-        if chord.modifiers.contains(.command) { flags.insert(.maskCommand) }
+        var physicalModifiers: [(CGKeyCode, CGEventFlags)] = []
+        if chord.modifiers.contains(.control) {
+            flags.insert(.maskControl)
+            physicalModifiers.append((ModifierVirtualKeyCode.control, .maskControl))
+        }
+        if chord.modifiers.contains(.option) {
+            flags.insert(.maskAlternate)
+            physicalModifiers.append((ModifierVirtualKeyCode.option, .maskAlternate))
+        }
+        if chord.modifiers.contains(.shift) {
+            flags.insert(.maskShift)
+            physicalModifiers.append((ModifierVirtualKeyCode.shift, .maskShift))
+        }
+        if chord.modifiers.contains(.command) {
+            flags.insert(.maskCommand)
+            physicalModifiers.append((ModifierVirtualKeyCode.command, .maskCommand))
+        }
+        if chord.modifiers.contains(.numericPad) {
+            flags.insert(.maskNumericPad)
+        }
+        if chord.modifiers.contains(.secondaryFn) {
+            flags.insert(.maskSecondaryFn)
+        }
 
-        keyDown.flags = flags
-        keyUp.flags = flags
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        let tap = CGEventTapLocation.cghidEventTap
+        var activeModifierFlags: CGEventFlags = []
+
+        for (modKeyCode, modFlag) in physicalModifiers {
+            activeModifierFlags.insert(modFlag)
+            if let modDown = CGEvent(keyboardEventSource: source, virtualKey: modKeyCode, keyDown: true) {
+                modDown.flags = activeModifierFlags
+                modDown.post(tap: tap)
+            }
+        }
+
+        if let keyDown = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: true) {
+            keyDown.flags = flags
+            keyDown.post(tap: tap)
+        }
+        if let keyUp = CGEvent(keyboardEventSource: source, virtualKey: chord.keyCode, keyDown: false) {
+            keyUp.flags = flags
+            keyUp.post(tap: tap)
+        }
+
+        for (modKeyCode, modFlag) in physicalModifiers.reversed() {
+            activeModifierFlags.remove(modFlag)
+            if let modUp = CGEvent(keyboardEventSource: source, virtualKey: modKeyCode, keyDown: false) {
+                modUp.flags = activeModifierFlags
+                modUp.post(tap: tap)
+            }
+        }
     }
 
     func screens() -> [ScreenInfo] {

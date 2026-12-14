@@ -64,7 +64,7 @@ struct SystemGesturesAndPermissionsTests {
         #expect(system.postedKeyChords.isEmpty)
     }
 
-    @Test("Dock 通知失敗時，應用程式視窗與顯示桌面退回對應鍵盤事件")
+    @Test("Dock 通知失敗時，應用程式視窗與顯示桌面退回對應鍵盤事件（含 secondaryFn 旗標）")
     func appExposeAndShowDesktopFallbackToKeyEventsWhenDockFails() {
         let system = FakeSystemAdapter()
         system.accessibilityTrusted = true
@@ -76,8 +76,8 @@ struct SystemGesturesAndPermissionsTests {
 
         #expect(system.sentDockNotifications == [.appExpose, .showDesktop])
         #expect(system.postedKeyChords == [
-            KeyChord(keyCode: 125, modifiers: [.control]),
-            KeyChord(keyCode: 103, modifiers: []),
+            KeyChord(keyCode: 125, modifiers: [.control, .secondaryFn]),
+            KeyChord(keyCode: 103, modifiers: [.secondaryFn]),
         ])
     }
 
@@ -100,7 +100,7 @@ struct SystemGesturesAndPermissionsTests {
         ])
     }
 
-    @Test("未自訂符號熱鍵時，切換左右桌面空間退回預設 Control 加左右方向鍵")
+    @Test("未自訂符號熱鍵時，切換左右桌面空間退回預設 Control 加左右方向鍵與 secondaryFn 旗標")
     func spaceSwitchingFallsBackToDefaultControlArrows() {
         let system = FakeSystemAdapter()
         system.accessibilityTrusted = true
@@ -110,8 +110,8 @@ struct SystemGesturesAndPermissionsTests {
         core.perform(.spaceRight)
 
         #expect(system.postedKeyChords == [
-            KeyChord(keyCode: 123, modifiers: [.control]),
-            KeyChord(keyCode: 124, modifiers: [.control]),
+            KeyChord(keyCode: 123, modifiers: [.control, .secondaryFn]),
+            KeyChord(keyCode: 124, modifiers: [.control, .secondaryFn]),
         ])
     }
 

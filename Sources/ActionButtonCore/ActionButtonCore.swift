@@ -192,6 +192,8 @@ public struct KeyModifiers: OptionSet, Equatable, Sendable {
     public static let option = KeyModifiers(rawValue: 1 << 1)
     public static let shift = KeyModifiers(rawValue: 1 << 2)
     public static let command = KeyModifiers(rawValue: 1 << 3)
+    public static let numericPad = KeyModifiers(rawValue: 1 << 4)
+    public static let secondaryFn = KeyModifiers(rawValue: 1 << 5)
 }
 
 /// 鍵盤事件組合（虛擬按鍵碼與修飾鍵）。
@@ -332,19 +334,19 @@ public final class ActionButtonCore {
             system.openSystemApplication(.apps)
         case .appExpose:
             if !system.sendDockNotification(.appExpose) {
-                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.downArrow, modifiers: [.control]))
+                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.downArrow, modifiers: [.control, .secondaryFn]))
             }
         case .showDesktop:
             if !system.sendDockNotification(.showDesktop) {
-                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.f11, modifiers: []))
+                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.f11, modifiers: [.secondaryFn]))
             }
         case .spaceLeft:
             let chord = system.symbolicHotKey(for: .moveLeftASpace)
-                ?? KeyChord(keyCode: VirtualKeyCode.leftArrow, modifiers: [.control])
+                ?? KeyChord(keyCode: VirtualKeyCode.leftArrow, modifiers: [.control, .secondaryFn])
             postKeyIfTrusted(chord)
         case .spaceRight:
             let chord = system.symbolicHotKey(for: .moveRightASpace)
-                ?? KeyChord(keyCode: VirtualKeyCode.rightArrow, modifiers: [.control])
+                ?? KeyChord(keyCode: VirtualKeyCode.rightArrow, modifiers: [.control, .secondaryFn])
             postKeyIfTrusted(chord)
         case .maximize:
             applyTiling { visible in visible }
