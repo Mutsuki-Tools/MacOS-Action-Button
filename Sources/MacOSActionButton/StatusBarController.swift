@@ -72,15 +72,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                     keyEquivalent: ""
                 )
                 menuItem.target = self
-                menuItem.representedObject = item.id.rawValue
+                menuItem.representedObject = item.id
                 menuItem.isEnabled = item.isEnabled
-                if let symbolImage = NSImage(
-                    systemSymbolName: item.symbolName,
-                    accessibilityDescription: item.title
-                ) {
-                    symbolImage.isTemplate = true
-                    menuItem.image = symbolImage
-                }
+                menuItem.image = makeTemplateSymbolImage(item.symbolName, description: item.title)
                 menu.addItem(menuItem)
             }
         }
@@ -95,29 +89,29 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             keyEquivalent: ""
         )
         preferencesItem.target = self
-        if let gearImage = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "偏好設定") {
-            gearImage.isTemplate = true
-            preferencesItem.image = gearImage
-        }
+        preferencesItem.image = makeTemplateSymbolImage("gearshape", description: "偏好設定")
         menu.addItem(preferencesItem)
 
         let quitItem = NSMenuItem(
-            title: "結束 MacOSActionButton",
+            title: "結束",
             action: #selector(handleQuit),
             keyEquivalent: ""
         )
         quitItem.target = self
-        if let quitImage = NSImage(systemSymbolName: "power", accessibilityDescription: "結束") {
-            quitImage.isTemplate = true
-            quitItem.image = quitImage
-        }
+        quitItem.image = makeTemplateSymbolImage("power", description: "結束")
         menu.addItem(quitItem)
     }
 
+    private func makeTemplateSymbolImage(_ systemSymbolName: String, description: String) -> NSImage? {
+        guard let image = NSImage(systemSymbolName: systemSymbolName, accessibilityDescription: description) else {
+            return nil
+        }
+        image.isTemplate = true
+        return image
+    }
+
     @objc private func handleActionItem(_ sender: NSMenuItem) {
-        guard let rawValue = sender.representedObject as? String,
-              let actionID = ActionID(rawValue: rawValue)
-        else { return }
+        guard let actionID = sender.representedObject as? ActionID else { return }
         core.perform(actionID)
     }
 

@@ -12,7 +12,7 @@ final class FakeSystemAdapter: SystemBridge {
         ),
     ]
     var currentTargetWindow: WindowSnapshot?
-    var storedHiddenActionIDs: Set<String> = []
+    var storedHiddenActionIDs: Set<ActionID> = []
     var launchAtLoginEnabled: Bool = false
     var launchAtLoginSucceeds: Bool = true
 
@@ -76,11 +76,11 @@ final class FakeSystemAdapter: SystemBridge {
         hideTargetApplicationCount += 1
     }
 
-    func loadHiddenActionIDs() -> Set<String> {
+    func loadHiddenActionIDs() -> Set<ActionID> {
         storedHiddenActionIDs
     }
 
-    func saveHiddenActionIDs(_ ids: Set<String>) {
+    func saveHiddenActionIDs(_ ids: Set<ActionID>) {
         storedHiddenActionIDs = ids
     }
 

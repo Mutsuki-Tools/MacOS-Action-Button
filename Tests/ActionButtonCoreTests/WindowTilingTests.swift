@@ -109,7 +109,7 @@ struct WindowTilingTests {
         #expect(system.appliedWindowFrames.last == ScreenRect(x: 720, y: -1055, width: 960, height: 1055))
     }
 
-    @Test("移至下一個螢幕會循環切換並將超大視窗夾緊於目標顯示器可見區域內")
+    @Test("移至下一個螢幕會循環切換並將超大視窗夾緊於目標螢幕可見工作區內")
     func moveToNextScreenCyclesAndClampsWindow() throws {
         let system = FakeSystemAdapter()
         // 螢幕 0（大）: AX visible (0, 25, 2560, 1415)

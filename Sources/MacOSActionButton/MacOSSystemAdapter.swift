@@ -8,7 +8,15 @@ import ServiceManagement
 
 /// 正式執行期使用的 macOS 系統轉接器，實作唯一的 `SystemBridge` 接縫。
 final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
-    private typealias CoreDockSendNotificationFn = @convention(c) (CFString, Int32) -> Void
+    /// macOS 私有符號 `CoreDockSendNotification` 的 C ABI 簽章（回傳 0 代表成功）。
+    private typealias CoreDockSendNotificationFn = @convention(c) (CFString, UnsafeMutableRawPointer?) -> Int32
+
+    private enum SymbolicHotKeyModifierMask {
+        static let shift: UInt64 = 1 << 17
+        static let control: UInt64 = 1 << 18
+        static let option: UInt64 = 1 << 19
+        static let command: UInt64 = 1 << 20
+    }
 
     private let lastExternalAppPID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
     private var activationObserver: NSObjectProtocol?
@@ -95,8 +103,7 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
         case .showDesktop:
             name = "com.apple.showdesktop.awake" as CFString
         }
-        send(name, 0)
-        return true
+        return send(name, nil) == 0
     }
 
     func symbolicHotKey(for id: SymbolicHotKeyID) -> KeyChord? {
@@ -119,10 +126,10 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
         }
 
         var modifiers: KeyModifiers = []
-        if modifierMask & (1 << 17) != 0 { modifiers.insert(.shift) }
-        if modifierMask & (1 << 18) != 0 { modifiers.insert(.control) }
-        if modifierMask & (1 << 19) != 0 { modifiers.insert(.option) }
-        if modifierMask & (1 << 20) != 0 { modifiers.insert(.command) }
+        if modifierMask & SymbolicHotKeyModifierMask.shift != 0 { modifiers.insert(.shift) }
+        if modifierMask & SymbolicHotKeyModifierMask.control != 0 { modifiers.insert(.control) }
+        if modifierMask & SymbolicHotKeyModifierMask.option != 0 { modifiers.insert(.option) }
+        if modifierMask & SymbolicHotKeyModifierMask.command != 0 { modifiers.insert(.command) }
 
         return KeyChord(keyCode: UInt16(virtualKeyCode), modifiers: modifiers)
     }
@@ -227,13 +234,13 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
 
     private static let hiddenActionsDefaultsKey = "MacOSActionButton.hiddenActionIDs"
 
-    func loadHiddenActionIDs() -> Set<String> {
+    func loadHiddenActionIDs() -> Set<ActionID> {
         let saved = UserDefaults.standard.stringArray(forKey: Self.hiddenActionsDefaultsKey) ?? []
-        return Set(saved)
+        return Set(saved.compactMap(ActionID.init(rawValue:)))
     }
 
-    func saveHiddenActionIDs(_ ids: Set<String>) {
-        UserDefaults.standard.set(Array(ids).sorted(), forKey: Self.hiddenActionsDefaultsKey)
+    func saveHiddenActionIDs(_ ids: Set<ActionID>) {
+        UserDefaults.standard.set(ids.map(\.rawValue).sorted(), forKey: Self.hiddenActionsDefaultsKey)
     }
 
     func isLaunchAtLoginEnabled() -> Bool {
@@ -292,7 +299,7 @@ final class MacOSSystemAdapter: SystemBridge, @unchecked Sendable {
         AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
     }
 
-    // MARK: - Target Application & Window Resolution
+    // MARK: - 目標應用程式與目標視窗解析
 
     private func recordFrontmostExternalApp() {
         if let frontmost = NSWorkspace.shared.frontmostApplication {

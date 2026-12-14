@@ -276,10 +276,18 @@ public protocol SystemBridge: AnyObject {
     func setTargetWindowFrame(_ frame: ScreenRect)
     func performWindowControl(_ command: WindowControlCommand)
     func hideTargetApplication()
-    func loadHiddenActionIDs() -> Set<String>
-    func saveHiddenActionIDs(_ ids: Set<String>)
+    func loadHiddenActionIDs() -> Set<ActionID>
+    func saveHiddenActionIDs(_ ids: Set<ActionID>)
     func isLaunchAtLoginEnabled() -> Bool
     func setLaunchAtLoginEnabled(_ enabled: Bool) -> Bool
+}
+
+/// 系統手勢鍵盤後備與預設切換使用的 macOS 虛擬按鍵碼。
+private enum VirtualKeyCode {
+    static let f11: UInt16 = 103
+    static let leftArrow: UInt16 = 123
+    static let rightArrow: UInt16 = 124
+    static let downArrow: UInt16 = 125
 }
 
 /// MacOSActionButton 的核心深模組。
@@ -287,7 +295,7 @@ public final class ActionButtonCore {
     public static let accessibilityWarningMessage = "⚠️ 需要輔助使用權限（點擊前往設定）"
 
     private let system: SystemBridge
-    private var hiddenActionIDs: Set<String>
+    private var hiddenActionIDs: Set<ActionID>
 
     public init(system: SystemBridge) {
         self.system = system
@@ -300,7 +308,7 @@ public final class ActionButtonCore {
 
         let sections = MenuGroup.allCases.compactMap { group -> MenuSection? in
             let items = ActionID.allCases
-                .filter { $0.group == group && !hiddenActionIDs.contains($0.rawValue) }
+                .filter { $0.group == group && !hiddenActionIDs.contains($0) }
                 .map { action in
                     let isEnabled = action == .moveToNextScreen ? hasMultipleScreens : true
                     return MenuActionItem(
@@ -324,29 +332,29 @@ public final class ActionButtonCore {
             system.openSystemApplication(.apps)
         case .appExpose:
             if !system.sendDockNotification(.appExpose) {
-                postKeyIfTrusted(KeyChord(keyCode: 125, modifiers: [.control]))
+                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.downArrow, modifiers: [.control]))
             }
         case .showDesktop:
             if !system.sendDockNotification(.showDesktop) {
-                postKeyIfTrusted(KeyChord(keyCode: 103, modifiers: []))
+                postKeyIfTrusted(KeyChord(keyCode: VirtualKeyCode.f11, modifiers: []))
             }
         case .spaceLeft:
             let chord = system.symbolicHotKey(for: .moveLeftASpace)
-                ?? KeyChord(keyCode: 123, modifiers: [.control])
+                ?? KeyChord(keyCode: VirtualKeyCode.leftArrow, modifiers: [.control])
             postKeyIfTrusted(chord)
         case .spaceRight:
             let chord = system.symbolicHotKey(for: .moveRightASpace)
-                ?? KeyChord(keyCode: 124, modifiers: [.control])
+                ?? KeyChord(keyCode: VirtualKeyCode.rightArrow, modifiers: [.control])
             postKeyIfTrusted(chord)
         case .maximize:
-            applyTiling { visible, _ in visible }
+            applyTiling { visible in visible }
         case .leftHalf:
-            applyTiling { visible, _ in
+            applyTiling { visible in
                 let halfWidth = floor(visible.width / 2)
                 return ScreenRect(x: visible.x, y: visible.y, width: halfWidth, height: visible.height)
             }
         case .rightHalf:
-            applyTiling { visible, _ in
+            applyTiling { visible in
                 let leftWidth = floor(visible.width / 2)
                 return ScreenRect(
                     x: visible.x + leftWidth,
@@ -356,7 +364,7 @@ public final class ActionButtonCore {
                 )
             }
         case .center:
-            applyTiling { visible, _ in
+            applyTiling { visible in
                 let width = round(visible.width * 0.75)
                 let height = round(visible.height * 0.75)
                 let x = round(visible.x + (visible.width - width) / 2)
@@ -392,14 +400,14 @@ public final class ActionButtonCore {
     }
 
     public func isActionVisible(_ action: ActionID) -> Bool {
-        !hiddenActionIDs.contains(action.rawValue)
+        !hiddenActionIDs.contains(action)
     }
 
     public func setActionVisible(_ action: ActionID, visible: Bool) {
         if visible {
-            hiddenActionIDs.remove(action.rawValue)
+            hiddenActionIDs.remove(action)
         } else {
-            hiddenActionIDs.insert(action.rawValue)
+            hiddenActionIDs.insert(action)
         }
         system.saveHiddenActionIDs(hiddenActionIDs)
     }
@@ -449,6 +457,19 @@ public final class ActionButtonCore {
         var bestArea = -1.0
 
         for (index, screen) in screens.enumerated() {
+            let area = windowFrame.intersectionArea(with: screen.visibleFrame)
+            if area > bestArea {
+                bestArea = area
+                bestIndex = index
+            }
+        }
+
+        if bestArea > 0 {
+            return bestIndex
+        }
+
+        // 若目標視窗未與可見工作區重疊（例如僅接觸選單列或位於螢幕外），依序以完整顯示器重疊與最近中心點判定
+        for (index, screen) in screens.enumerated() {
             let area = windowFrame.intersectionArea(with: screen.frame)
             if area > bestArea {
                 bestArea = area
@@ -460,12 +481,11 @@ public final class ActionButtonCore {
             return bestIndex
         }
 
-        // 若目標視窗完全在所有顯示器外，選擇中心點距離最近的顯示器
         var nearestIndex = 0
         var nearestDistance = Double.greatestFiniteMagnitude
         for (index, screen) in screens.enumerated() {
-            let dx = windowFrame.midX - screen.frame.midX
-            let dy = windowFrame.midY - screen.frame.midY
+            let dx = windowFrame.midX - screen.visibleFrame.midX
+            let dy = windowFrame.midY - screen.visibleFrame.midY
             let dist = dx * dx + dy * dy
             if dist < nearestDistance {
                 nearestDistance = dist
@@ -475,7 +495,7 @@ public final class ActionButtonCore {
         return nearestIndex
     }
 
-    private func applyTiling(_ compute: (ScreenRect, WindowSnapshot) -> ScreenRect) {
+    private func applyTiling(_ compute: (ScreenRect) -> ScreenRect) {
         guard system.isAccessibilityTrusted(),
               let window = system.targetWindow(),
               window.isMovable,
@@ -485,7 +505,7 @@ public final class ActionButtonCore {
         let screens = axScreens()
         guard let screenIndex = targetScreenIndex(for: window.frame, in: screens) else { return }
 
-        let targetFrame = compute(screens[screenIndex].visibleFrame, window)
+        let targetFrame = compute(screens[screenIndex].visibleFrame)
         system.setTargetWindowFrame(targetFrame)
     }
 
